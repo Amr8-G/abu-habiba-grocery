@@ -1,0 +1,6 @@
+{
+  "name": "بقالة أبو حبيبة",
+  "description": "اطلب احتياجات بيتك من بقالة أبو حبيبة وجهّز طلبك للاستلام من المحل مباشرة عبر واتساب.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
