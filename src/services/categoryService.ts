@@ -28,8 +28,7 @@ function mapDbCategoryToItem(row: DbCategoryRow): CategoryItem {
             ? sc.id.trim()
             : `sub-${Math.random().toString(36).slice(2, 9)}`,
         name: typeof sc.name === 'string' ? sc.name.trim() : '',
-        imageUrl:
-          typeof sc.imageUrl === 'string' ? sc.imageUrl : undefined,
+        imageUrl: typeof sc.imageUrl === 'string' ? sc.imageUrl : undefined,
       }));
   }
   return {
@@ -40,16 +39,31 @@ function mapDbCategoryToItem(row: DbCategoryRow): CategoryItem {
   };
 }
 
+function makeCategorySlug(name: string): string {
+  const trimmed = name.trim();
+  const hasNonAscii = Array.from(trimmed).some((ch) => (ch.codePointAt(0) ?? 0) > 127);
+
+  if (!hasNonAscii) {
+    const ascii = trimmed
+      .replace(/[^\w\s-]/g, '')
+      .trim()
+      .replace(/\s+/g, '-')
+      .toLowerCase();
+    if (ascii) return ascii;
+  }
+
+  const normalized = normalizeArabic(trimmed) || trimmed;
+  let hash = 2166136261;
+  for (let i = 0; i < normalized.length; i++) {
+    hash ^= normalized.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `cat-${(hash >>> 0).toString(36)}`;
+}
+
 function mapCategoryItemToDb(item: CategoryItem, sortOrder: number) {
-  const slug = item.name
-    .trim()
-    .replace(/[^\w\s-]/g, '')
-    .trim()
-    .replace(/\s+/g, '-')
-    .toLowerCase();
   return {
     name: item.name.trim(),
-    slug,
     image_url: sanitizeImageUrl(item.imageUrl) ?? null,
     sub_categories: item.subCategories.map((sub) => ({
       id: sub.id,
@@ -294,16 +308,46 @@ export const categoryService = {
     if (!isSupabaseConfigured || !supabase) {
       throw new Error('supabase client غير مهيّأ — تأكد من إعداد متغيرات Supabase في .env');
     }
+    const saved: CategoryItem[] = [];
     for (const [idx, cat] of categories.entries()) {
       const dbData = mapCategoryItemToDb(cat, idx);
-      const { error } = await supabase
-        .from('categories')
-        .upsert(dbData, { onConflict: 'name' });
-      if (error) {
-        throw new Error(error.message || 'تعذّر حفظ التصنيف.');
+      const cleanId = cat.id?.trim();
+
+      if (cleanId) {
+        const { data: updated, error: updateError } = await supabase
+          .from('categories')
+          .update(dbData)
+          .eq('id', cleanId)
+          .select('*')
+          .maybeSingle();
+
+        // Ignore 22P02 when a newly created client-side ID is not a UUID yet
+        if (updateError && updateError.code !== '22P02') {
+          throw new Error(updateError.message || 'تعذّر تحديث التصنيف.');
+        }
+
+        if (updated) {
+          saved.push(mapDbCategoryToItem(updated as DbCategoryRow));
+          continue;
+        }
       }
+
+      const { data: inserted, error: insertError } = await supabase
+        .from('categories')
+        .insert({
+          ...dbData,
+          slug: makeCategorySlug(cat.name),
+        })
+        .select('*')
+        .single();
+
+      if (insertError) {
+        throw new Error(insertError.message || 'تعذّر حفظ التصنيف.');
+      }
+
+      saved.push(mapDbCategoryToItem(inserted as DbCategoryRow));
     }
-    return categories;
+    return saved;
   },
 
   async deleteCategoryRemote(id: string): Promise<void> {
